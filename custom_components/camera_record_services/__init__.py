@@ -263,8 +263,11 @@ async def camera_start_recording(hass, entity_id=None, filename=None, duration=3
                 # Wait for record_task to finish cleanly after the stop signal.
                 await record_task
             else:
-                # Duration expired naturally — cancel the watcher.
+                # Recording finished first — cancel the watcher, then retrieve
+                # the outcome so a rejected recording (e.g. path not allowed)
+                # raises into the handler below instead of being swallowed.
                 watcher_task.cancel()
+                await record_task
         else:
             # No stop condition — await directly.
             await stream.async_record(
