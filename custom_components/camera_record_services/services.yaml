@@ -52,6 +52,12 @@ camera_start_recording:
       default: true
       selector:
         boolean:
+    mobile_compatible:
+      name: Mobile compatible
+      description: "After the recording finishes, rewrite it as a regular MP4 (no re-encoding) so it shows in Android companion app notifications."
+      default: false
+      selector:
+        boolean:
 
 camera_stop_recording:
   name: Stop recording
@@ -64,3 +70,15 @@ camera_stop_recording:
       selector:
         entity:
           domain: camera
+
+make_mobile_compatible:
+  name: Make mobile compatible
+  description: "Rewrite an existing recording (e.g. from camera.record) as a regular MP4, with no re-encoding, so it shows in Android companion app notifications. Does nothing if the file is already a regular MP4."
+  fields:
+    filename:
+      name: Filename
+      description: "Full path of the recording, e.g. /media/clips/front.mp4"
+      required: true
+      example: "/media/clip.mp4"
+      selector:
+        text:

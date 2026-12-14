@@ -1,7 +1,7 @@
 {
   "domain": "camera_record_services",
   "name": "Camera Record Services",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "documentation": "https://github.com/vahagit/camera_record_services",
   "issue_tracker": "https://github.com/vahagit/camera_record_services/issues",
   "dependencies": ["camera", "stream"],
