@@ -253,21 +253,16 @@ async def camera_start_recording(hass, entity_id=None, filename=None, duration=3
                 [record_task, watcher_task],
                 return_when=asyncio.FIRST_COMPLETED,
             )
+            watcher_task.cancel()
             if record_task not in done:
                 # Stop-state fired before duration expired — stop the recording.
                 _LOGGER.info("camera_start_recording: stop-state fired — cancelling watcher and stopping recording")
-                watcher_task.cancel()
                 recorder_output = stream.outputs().get(_RECORDER_PROVIDER)
                 if recorder_output is not None:
                     await stream.remove_provider(recorder_output)
-                # Wait for record_task to finish cleanly after the stop signal.
-                await record_task
-            else:
-                # Recording finished first — cancel the watcher, then retrieve
-                # the outcome so a rejected recording (e.g. path not allowed)
-                # raises into the handler below instead of being swallowed.
-                watcher_task.cancel()
-                await record_task
+            # Wait for the recording to finish after a stop signal, and surface
+            # its exception (e.g. path not allowed) into the handler below.
+            await record_task
         else:
             # No stop condition — await directly.
             await stream.async_record(
