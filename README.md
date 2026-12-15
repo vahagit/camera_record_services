@@ -12,6 +12,7 @@ This integration is a more direct approach, so it will not work with 100% of dev
 
 - `camera_start_recording` - a more configurable alternative to `camera.record`
 - `camera_stop_recording` - stop a recording in progress, whether started by this integration, or by the built-in `camera.record`
+- `make_mobile_compatible` - fix a recording so it shows as a video in Android companion app notifications (also works on `camera.record` files)
 
 ## Requirements
 
@@ -51,6 +52,7 @@ A more configurable version of the built-in `camera.record`. Records a camera st
 | `stop_state_id` | no | - | Entity to watch - recording stops early if this entity reaches `stop_state_value`. Must be used together with `stop_state_value`.  _(See Notes)_ |
 | `stop_state_value` | no | - | The state value that triggers early stop, e.g. `"off"`. Must be used together with `stop_state_id`.  _(See Notes)_ |
 | `extend_running_task` | no | `true` | If the camera is already recording, extend the running recording rather than ignoring the new request. The new request's parameters are ignored - only the timer is reset.  _(See Notes)_ |
+| `mobile_compatible` | no | `false` | After the recording finishes, rewrite it as a regular MP4 so it shows in Android notifications. No re-encoding.  _(See Notes)_ |
 
 **Example:**
 ```yaml
@@ -86,6 +88,33 @@ Stop an in-progress recording immediately. This works whether the recording was 
 service: camera_record_services.camera_stop_recording
 data:
   entity_id: camera.front_door
+```
+
+### `camera_record_services.make_mobile_compatible`
+
+Rewrite an existing recording as a regular MP4 so it shows in Android companion app notifications. Use it on files made by the built-in `camera.record`. No re-encoding - only the file layout changes, so it is fast and lossless.
+
+| Parameter | Required | Description |
+|---|---|---|
+| `filename` | yes | Full path of the recording, e.g. `/media/clips/front.mp4` |
+
+> _Does nothing if the file is already a regular MP4. Unlike the recording services, this one raises an error (so your script stops) if the file is missing, not in `allowlist_external_dirs`, still being recorded, or cannot be rewritten._
+
+**Example:**
+```yaml
+- action: camera.record
+  data:
+    entity_id: camera.front_door
+    filename: /media/clips/front.mp4
+    duration: 10
+- action: camera_record_services.make_mobile_compatible
+  data:
+    filename: /media/clips/front.mp4
+- action: notify.mobile_app_my_phone
+  data:
+    message: Motion at the front door
+    data:
+      video: /media/local/clips/front.mp4
 ```
 
 ## Notes
@@ -128,6 +157,12 @@ With `extend_running_task: false`, the call works the same as the built-in `came
 
 ### IMPORTANT NOTE:
 > The `extend_running_task` relies on internal HA stream component details that are not part of the official public API. It has been tested against all HA Core versions from v2024.1.1 onwards. Although unlikely, a future HA update **_could_** change the underlying stream internals in a way that breaks this specific feature. If that happens, the integration will log a clear error message explaining that the internal API has changed and that an update is needed.
+
+### `mobile_compatible` and Android notifications
+
+Home Assistant's stream recorder (used by both `camera.record` and this integration) writes a *fragmented* MP4: its header says the video is 0 seconds long and lists no frames, and the frames follow in separate fragments. Browsers and desktop players handle this fine, but Android's frame extractor does not - the companion app logs `Found 0 frames for video notification` and shows no video.
+
+`mobile_compatible: true` (or the `make_mobile_compatible` service) copies the same video data into a regular MP4 with a full header at the front. The camera's orientation setting is kept. If the rewrite fails, the original file is left as it was and an error is logged.
 
 ## License
 

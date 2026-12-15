@@ -1,7 +1,7 @@
 """
-Custom integration: camera_record_services (fork-v1-rev11)
+Custom integration: camera_record_services (fork-v1-rev12)
 
-Converted from pyscript script fork-v1-rev11. Provides two services
+Converted from pyscript script fork-v1-rev11. Provides three services
 callable from automations:
 
   camera_record_services.camera_start_recording
@@ -13,12 +13,18 @@ callable from automations:
     stop_state_value: "off"                    # optional — value that triggers early stop
                                                # stop_state_id and stop_state_value must be
                                                # provided together or not at all
+    mobile_compatible: false                   # optional — rewrite the finished file as a
+                                               # regular MP4 so Android notifications show it
 
   camera_record_services.camera_stop_recording
     entity_id: camera.my_camera       # required
 
-Both services are best-effort. camera_stop_recording will silently no-op if
-no recording is in progress or if the stream does not exist yet.
+  camera_record_services.make_mobile_compatible
+    filename: /media/clip.mp4         # required — e.g. a file made by camera.record
+
+The recording services are best-effort. camera_stop_recording will silently
+no-op if no recording is in progress or if the stream does not exist yet.
+make_mobile_compatible raises an error if the file cannot be rewritten.
 
 No custom state entities are created or maintained by this integration.
 
@@ -40,9 +46,10 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.typing import ConfigType
 
-_LOGGER = logging.getLogger(__name__)
-
 from .const import DOMAIN
+from .remux import remux_to_regular_mp4
+
+_LOGGER = logging.getLogger(__name__)
 
 # The string value of stream.const.RECORDER_PROVIDER.
 # We import it at runtime so that if the constant is ever renamed we get a
@@ -133,13 +140,38 @@ async def _check_recording_file(filename):
     return False
 
 
-async def camera_start_recording(hass, entity_id=None, filename=None, duration=30, lookback=0, stop_state_id=None, stop_state_value=None, extend_running_task=True):
+# How long make_mobile_compatible waits for an in-progress write (the stream
+# recorder's .tmp file) to finish before giving up.
+_WRITE_WAIT_SECONDS = 10
+
+
+async def _make_mobile_compatible(hass, filename):
+    """Remux a finished recording into a regular MP4 in the executor.
+
+    Returns True if the file was rewritten, False if it was already regular.
+    Raises on failure; the original file is left untouched.
+    """
+    rewritten = await hass.async_add_executor_job(remux_to_regular_mp4, filename)
+    if rewritten:
+        _LOGGER.info(
+            "camera_record_services: '%s' rewritten as a regular MP4 (mobile compatible)",
+            filename,
+        )
+    else:
+        _LOGGER.debug(
+            "camera_record_services: '%s' is already a regular MP4, nothing to do",
+            filename,
+        )
+    return rewritten
+
+
+async def camera_start_recording(hass, entity_id=None, filename=None, duration=30, lookback=0, stop_state_id=None, stop_state_value=None, extend_running_task=True, mobile_compatible=False):
     """Start recording a camera stream to a file.
 
     Replicates camera.record but registers under camera_record_services so it
     can be extended alongside camera_stop_recording without touching HA core.
     """
-    _LOGGER.info("camera_start_recording: called with entity_id='%s' filename='%s' duration=%s lookback=%s stop_state_id='%s' stop_state_value='%s' extend_running_task=%s", entity_id, filename, duration, lookback, stop_state_id, stop_state_value, extend_running_task)
+    _LOGGER.info("camera_start_recording: called with entity_id='%s' filename='%s' duration=%s lookback=%s stop_state_id='%s' stop_state_value='%s' extend_running_task=%s mobile_compatible=%s", entity_id, filename, duration, lookback, stop_state_id, stop_state_value, extend_running_task, mobile_compatible)
     if entity_id is None or filename is None:
         _LOGGER.error("camera_start_recording: 'entity_id' and 'filename' are both required")
         return
@@ -272,12 +304,22 @@ async def camera_start_recording(hass, entity_id=None, filename=None, duration=3
                 duration=int(duration),
                 lookback=int(lookback),
             )
-        await _check_recording_file(str(filename))
+        file_ok = await _check_recording_file(str(filename))
         _LOGGER.info(
             "camera_start_recording: recording completed for '%s' → %s",
             entity_id,
             filename,
         )
+        if mobile_compatible and file_ok:
+            try:
+                await _make_mobile_compatible(hass, str(filename))
+            except Exception as err:  # noqa: BLE001 — recording itself succeeded
+                _LOGGER.error(
+                    "camera_start_recording: recording saved but could not be made "
+                    "mobile compatible '%s': %s",
+                    filename,
+                    err,
+                )
     except Exception as err:  # HomeAssistantError, OSError, etc.
         _LOGGER.error(
             "camera_start_recording: failed to start recording for '%s': %s",
@@ -342,6 +384,45 @@ async def camera_stop_recording(hass, entity_id=None):
         )
 
 
+async def make_mobile_compatible(hass, filename=None):
+    """Rewrite an existing recording as a regular MP4.
+
+    Works on files from camera.record or camera_start_recording. Raises
+    HomeAssistantError so a calling script/automation sees the failure.
+    """
+    _LOGGER.info("make_mobile_compatible: called with filename='%s'", filename)
+    if not filename:
+        raise HomeAssistantError("make_mobile_compatible: 'filename' is required")
+    filename = str(filename)
+
+    if not hass.config.is_allowed_path(filename):
+        raise HomeAssistantError(
+            f"make_mobile_compatible: '{filename}' is not in allowlist_external_dirs"
+        )
+
+    # The stream recorder writes to <file>.tmp and copies it to <file> at the
+    # end. Wait briefly in case the recording is still being finalised.
+    tmp_path = filename + ".tmp"
+    for _ in range(_WRITE_WAIT_SECONDS):
+        if not await hass.async_add_executor_job(os.path.exists, tmp_path):
+            break
+        await asyncio.sleep(1)
+    else:
+        raise HomeAssistantError(
+            f"make_mobile_compatible: '{filename}' is still being recorded"
+        )
+
+    if not await hass.async_add_executor_job(os.path.isfile, filename):
+        raise HomeAssistantError(f"make_mobile_compatible: '{filename}' not found")
+
+    try:
+        await _make_mobile_compatible(hass, filename)
+    except Exception as err:
+        raise HomeAssistantError(
+            f"make_mobile_compatible: failed to rewrite '{filename}': {err}"
+        ) from err
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the camera_record_services integration."""
     return True
@@ -360,6 +441,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             stop_state_id=call.data.get("stop_state_id"),
             stop_state_value=call.data.get("stop_state_value"),
             extend_running_task=call.data.get("extend_running_task", True),
+            mobile_compatible=call.data.get("mobile_compatible", False),
         )
 
     async def handle_camera_stop_recording(call: ServiceCall) -> None:
@@ -368,8 +450,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entity_id=call.data.get("entity_id"),
         )
 
+    async def handle_make_mobile_compatible(call: ServiceCall) -> None:
+        await make_mobile_compatible(
+            hass,
+            filename=call.data.get("filename"),
+        )
+
     hass.services.async_register(DOMAIN, "camera_start_recording", handle_camera_start_recording)
     hass.services.async_register(DOMAIN, "camera_stop_recording", handle_camera_stop_recording)
+    hass.services.async_register(DOMAIN, "make_mobile_compatible", handle_make_mobile_compatible)
 
     return True
 
@@ -378,4 +467,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     hass.services.async_remove(DOMAIN, "camera_start_recording")
     hass.services.async_remove(DOMAIN, "camera_stop_recording")
+    hass.services.async_remove(DOMAIN, "make_mobile_compatible")
     return True
