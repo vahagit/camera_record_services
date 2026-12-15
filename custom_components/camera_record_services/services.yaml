@@ -11,7 +11,7 @@ camera_start_recording:
           domain: camera
     filename:
       name: Filename
-      description: "Full path for the output file, e.g. /media/clips/front.mp4"
+      description: "Absolute path for the output file, e.g. /media/clips/front.mp4. Must be in a folder HA is allowed to write to (allowlist_external_dirs; by default the media folder and <config>/www). Templates are supported and missing subfolders are created automatically."
       required: true
       example: "/media/clip.mp4"
       selector:

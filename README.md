@@ -45,7 +45,7 @@ A more configurable version of the built-in `camera.record`. Records a camera st
 | Parameter | Required | Default | Description |
 |---|---|---|---|
 | `entity_id` | yes | - | Camera entity to record, e.g. `camera.front_door` |
-| `filename` | yes | - | Full path for the output file, e.g. `/media/clips/front.mp4` |
+| `filename` | yes | - | Absolute path for the output file, e.g. `/media/clips/front.mp4`. Must be in a folder HA is allowed to write to; supports templates. _(See Notes)_ |
 | `duration` | no | `30` | Recording time in seconds |
 | `lookback` | no | `0` | Seconds of stream buffer to prepend - only available if the camera stream is already running before the recording starts. _(See Notes)_ |
 | `stop_state_id` | no | - | Entity to watch - recording stops early if this entity reaches `stop_state_value`. Must be used together with `stop_state_value`.  _(See Notes)_ |
@@ -90,6 +90,12 @@ data:
 
 ## Notes
 
+### `filename`
+
+The path must be absolute and inside a folder Home Assistant is allowed to write to, i.e. listed in [`allowlist_external_dirs`](https://www.home-assistant.io/integrations/homeassistant/#allowlist_external_dirs). By default this includes your media folder (`/media` on Home Assistant OS and Docker installs) and `<config>/www`. Paths outside these folders are rejected by HA and nothing is recorded; this integration logs the reason as an error (`camera_start_recording: failed to start recording for ...`). Relative paths are resolved against HA's working directory and are almost always rejected; always use an absolute path.
+
+Templates are supported, and HA creates missing subfolders automatically, so you can sort clips into date folders, e.g. `/media/clips/{{ now().strftime('%Y/%m/%d/%H%M%S') }}.mp4`.
+
 ### `lookback`
 
 This option only functions if the stream is already active. Typically, this means the camera must be configured with `preload_stream: true` (or equivalent settings for your camera integration) within HA to keep the stream alive. Please refer to the official Home Assistant camera documentation for details on how to enable pre-buffering. If the stream is not already running, `lookback` will not work.
@@ -128,6 +134,16 @@ With `extend_running_task: false`, the call works the same as the built-in `came
 
 ### IMPORTANT NOTE:
 > The `extend_running_task` relies on internal HA stream component details that are not part of the official public API. It has been tested against all HA Core versions from v2024.1.1 onwards. Although unlikely, a future HA update **_could_** change the underlying stream internals in a way that breaks this specific feature. If that happens, the integration will log a clear error message explaining that the internal API has changed and that an update is needed.
+
+## Development
+
+Running the tests requires Python 3.14.2 or later:
+
+```sh
+python3.14 -m venv .venv
+.venv/bin/pip install -r requirements_test.txt
+.venv/bin/python -m pytest tests -q
+```
 
 ## License
 
