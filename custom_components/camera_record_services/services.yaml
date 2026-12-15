@@ -55,6 +55,7 @@ camera_start_recording:
     mobile_compatible:
       name: Mobile compatible
       description: "After the recording finishes, rewrite it as a regular MP4 (no re-encoding) so it shows in Android companion app notifications."
+      required: true
       default: false
       selector:
         boolean:
